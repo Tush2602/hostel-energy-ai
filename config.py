@@ -1,10 +1,25 @@
 """
 config.py - ALL settings of the project in one place.
 Change values here; no other file needs to be edited.
+Secret keys are NOT written here - they go in the .env file (see .env.example), which is never pushed to GitHub.
 """
+import os
+
+from dotenv import load_dotenv
+
+load_dotenv()                            # reads SUPABASE_URL / SUPABASE_KEY from the .env file
+
+# ---------------------------------------------------------------- where the live readings come from
+DATA_SOURCE = "supabase"                 # "supabase" = hardware sends rows to Supabase (real setup)
+                                         # "csv"      = local CSV file (simulate_live.py demo)
+                                         # can also be chosen when starting:  python app.py --source csv
+SUPABASE_URL = os.getenv("SUPABASE_URL", "")   # e.g. https://abcdxyz.supabase.co   (from .env)
+SUPABASE_KEY = os.getenv("SUPABASE_KEY", "")   # the anon / publishable key        (from .env)
+SUPABASE_TABLE = "pzem_logs"             # table the ESP32 code inserts into
+HISTORY_DAYS = 8                         # at start, load this many past days (for forecasts + 7-day chart)
 
 # ---------------------------------------------------------------- files
-LIVE_CSV = "data/live_data.csv"          # the CSV the hardware script keeps appending to
+LIVE_CSV = "data/live_data.csv"          # used when DATA_SOURCE = "csv" (the simulator writes here)
                                          # (can also be a FOLDER: then the newest .csv inside is used)
 RAW_REAL_LOG = "data/raw/pzem_logs_rows.csv"   # the real day we recorded (used for cleaning + testing)
 CLEAN_REAL_DAY = "data/clean_real_day.csv"     # output of data_cleaning.py

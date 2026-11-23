@@ -14,12 +14,13 @@ This software watches that file **live** and:
 
 | File | What it does |
 |---|---|
-| `config.py` | **All settings**: live CSV path, trip limits, tariff, exam dates … change things here only |
+| `config.py` | **All settings**: data source (Supabase / CSV), trip limits, tariff, exam dates … change things here only |
+| `.env` | Your Supabase URL + key (copy from `.env.example`; never pushed to GitHub) |
 | `data_cleaning.py` | Cleans the raw PZEM data (UTC → IST, sensor faults, energy). Run it to clean our real recorded day |
 | `generate_data.py` | Makes 180 days of realistic training data from the appliances we measured on our real day |
 | `models.py` | The two AI models (Random Forest) and the features they use |
 | `train.py` | Trains + tests both models, saves them, makes charts for the report |
-| `monitor.py` | The live brain: reads new rows, trip rules, AI alerts, midnight forecast |
+| `monitor.py` | The live brain: reads new rows (Supabase or CSV), trip rules, AI alerts, midnight forecast |
 | `app.py` | **Start the live system** + dashboard |
 | `simulate_live.py` | Fake hardware logger for testing / demo without the ESP32 |
 | `dashboard/` | The web page (HTML + CSS + JS, charts work offline) |
@@ -45,29 +46,38 @@ python generate_data.py     # training data        -> data/training_data.csv.gz,
 python train.py             # trains + tests       -> models/*.joblib, models/metrics.json, reports/*.png
 ```
 
-## Run live (with the hardware)
+## Run live (with the hardware → Supabase)
 
-1. The hardware script keeps appending rows to `data/live_data.csv`
-   (columns `id,created_at,voltage,current,power,energy,pf,frequency` — exactly like our recorded log).
-   If the file is somewhere else, change `LIVE_CSV` in `config.py` (it can also be a folder: the newest CSV inside is used).
-2. `python app.py` → the dashboard opens at **http://127.0.0.1:8000**. TRIP signals and alerts are printed in this window.
+The ESP32 code inserts every reading into the Supabase table **`pzem_logs`**
+(columns `id, created_at, voltage, current, power, energy, pf, frequency`; power in **watts**).
+The monitor asks Supabase every 2 s for rows newer than the last `id` it has; at start it loads the last 8 days.
 
-## Run a demo without hardware
+1. Copy `.env.example` to **`.env`** and fill in the project URL and the **anon (public) key**
+   (Supabase → Project Settings → API). `.env` is in `.gitignore`, so the key never goes to GitHub.
+2. Supabase blocks reading with the anon key until you allow it. Run this once in Supabase → SQL Editor:
+   ```sql
+   create policy "allow read for dashboard" on public.pzem_logs for select to anon using (true);
+   ```
+   (Skip it if Row Level Security is off for the table.)
+3. `python app.py` → the dashboard opens at **http://127.0.0.1:8000**. TRIP signals and alerts are printed in this window.
 
-Terminal 1: `python simulate_live.py --history 7`  (writes 7 days of past data, then a new row every 20 s)
-Terminal 2: `python app.py`
+Table name, history length etc. are in `config.py` (`SUPABASE_TABLE`, `HISTORY_DAYS`).
+Best if `id` is an auto-increment identity column and `created_at` defaults to `now()` (server time — then the ESP32 clock does not matter).
+
+## Run a demo without hardware (local CSV mode)
+
+Terminal 1: `python simulate_live.py --history 7`  (writes 7 days of past data to `data/live_data.csv`, then a new row every 20 s)
+Terminal 2: `python app.py --source csv`
 
 In terminal 1 type `heater` + Enter → AI says "HEATER detected – not allowed", and after 30 s above 1000 W the **TRIP** is printed and shown in red on the dashboard.
 Other commands: `kettle`, `iron`, `induction` (instant trip at 2000 W), `bulb`, `laptop`, `fault`.
-
-(`simulate_live.py --history` **overwrites** `data/live_data.csv` — don't use it on the real hardware file.)
 
 ---
 
 ## How it works (for the presentation)
 
 ```
-ESP32 + PZEM  ->  live CSV  ->  cleaning  ->  1) TRIP rules (fixed limits, safety)          -> "TRIP SIGNAL SENT"
+ESP32 + PZEM  ->  Supabase  ->  cleaning  ->  1) TRIP rules (fixed limits, safety)          -> "TRIP SIGNAL SENT"
                                           ->  2) AI anomaly model (Random Forest classifier) -> "IRON detected"
                                           ->  3) AI forecast model (Random Forest regression)-> next 24 h + bill
                                           ->  dashboard (Flask + HTML/JS)

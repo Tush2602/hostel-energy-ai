@@ -8,5 +8,7 @@ dependencies = [
     "matplotlib>=3.8",
     "numpy>=1.26",
     "pandas>=2.2",
+    "python-dotenv>=1.2.4",
+    "requests>=2.34.2",
     "scikit-learn==1.9.1",
 ]

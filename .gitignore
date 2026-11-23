@@ -3,6 +3,9 @@
 __pycache__/
 *.pyc
 
+# secret keys
+.env
+
 # live runtime files (change every run, not part of the project)
 data/live_data.csv
 data/events.csv

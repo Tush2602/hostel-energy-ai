@@ -2,7 +2,7 @@
 monitor.py - the LIVE brain of the project.
 
 Every POLL_SECONDS it:
-    1. reads the NEW rows the hardware added to the live CSV
+    1. reads the NEW rows the hardware added (Supabase table, or the local CSV in demo mode)
     2. cleans them (same cleaning as training)
     3. SAFETY RULES  -> TRIP signal (printed on screen) if power > 1500 W, or > 1000 W for 30 s
     4. AI anomaly model -> which heating appliance is running (kettle / iron / induction / heater)
@@ -18,6 +18,7 @@ from collections import deque
 
 import numpy as np
 import pandas as pd
+import requests
 
 import config
 from data_cleaning import clean_and_add_energy, hourly_energy, prepare_columns
@@ -62,10 +63,74 @@ class CsvFollower:
         return prepare_columns(df)
 
 
+# ====================================================================== reading from Supabase
+class SupabaseReader:
+    """Asks Supabase (its REST API) for rows with an id bigger than the last one we have.
+    First call: loads HISTORY_DAYS days up to the newest row. Supabase returns max 1000 rows per request -> pages."""
+    PAGE = 1000
+    COLUMNS = "id,created_at,voltage,current,power,energy,pf,frequency"
+
+    def __init__(self, url, key, table):
+        if not url or not key:
+            raise SystemExit("SUPABASE_URL / SUPABASE_KEY missing. Create a .env file (copy .env.example) "
+                             "or run in demo mode:  python app.py --source csv")
+        self.endpoint = f"{url.rstrip('/')}/rest/v1/{table}"
+        self.headers = {"apikey": key, "Authorization": f"Bearer {key}"}
+        self.table, self.last_id, self.warned_empty = table, None, False
+        self.file = f"Supabase table '{table}'"                    # shown on the dashboard
+
+    def _get(self, params):
+        r = requests.get(self.endpoint, headers=self.headers, params=params, timeout=15)
+        if r.status_code in (401, 403):
+            raise RuntimeError("Supabase refused the key - check SUPABASE_KEY in .env")
+        if r.status_code >= 400:
+            try:
+                reason = r.json().get("message", r.text)
+            except ValueError:
+                reason = r.text[:200]
+            raise RuntimeError(f"Supabase error {r.status_code} on table '{self.table}': {reason}")
+        return r.json()
+
+    def read_new(self):
+        rows = []
+        if self.last_id is None:
+            # first time: find the NEWEST row, then load the HISTORY_DAYS days before it
+            # (works even if the hardware has been off for a while - you still see the latest data)
+            newest = self._get({"select": "id,created_at", "order": "id.desc", "limit": 1})
+            if not newest:
+                if not self.warned_empty:
+                    self.warned_empty = True
+                    print(f"[supabase] connected, but table '{self.table}' returned no rows.\n"
+                          f"           If it does have data, add a SELECT policy for the anon key (see README).")
+                return None
+            since = pd.Timestamp(newest[0]["created_at"]) - pd.Timedelta(days=config.HISTORY_DAYS)
+        while True:
+            params = {"select": self.COLUMNS, "order": "id.asc", "limit": self.PAGE}
+            if self.last_id is None:
+                params["created_at"] = f"gte.{since.isoformat()}"
+            else:
+                params["id"] = f"gt.{self.last_id}"
+            page = self._get(params)
+            if not page:
+                break
+            rows += page
+            self.last_id = page[-1]["id"]
+            if len(page) < self.PAGE:
+                break
+        if not rows:
+            return None
+        return prepare_columns(pd.DataFrame(rows))
+
+
 # ====================================================================== the monitor
 class Monitor:
-    def __init__(self):
-        self.reader = CsvFollower(config.LIVE_CSV)
+    def __init__(self, source=None):
+        source = source or config.DATA_SOURCE
+        if source == "supabase":
+            self.reader = SupabaseReader(config.SUPABASE_URL, config.SUPABASE_KEY, config.SUPABASE_TABLE)
+        else:
+            self.reader = CsvFollower(config.LIVE_CSV)
+            self.reader.file = config.LIVE_CSV
         self.data = pd.DataFrame()
         self.lock = threading.Lock()
         self.version = 0
@@ -214,9 +279,19 @@ class Monitor:
         if age > config.NO_DATA_SECONDS and not self.no_data_logged:
             self.no_data_logged = True
             self._log(pd.Timestamp.now(tz=config.TIMEZONE), "NO_DATA", "WARNING",
-                      f"No new reading for {age:.0f} s - check the hardware / logger")
+                      f"No new reading for {self._nice_age(age)} - check the hardware / logger")
         elif age <= config.NO_DATA_SECONDS:
             self.no_data_logged = False
+
+    @staticmethod
+    def _nice_age(seconds):
+        if seconds < 120:
+            return f"{seconds:.0f} s"
+        if seconds < 7200:
+            return f"{seconds / 60:.0f} min"
+        if seconds < 172800:
+            return f"{seconds / 3600:.0f} hours"
+        return f"{seconds / 86400:.0f} days"
 
     def _log(self, time, kind, severity, message):
         ev = {"time": pd.Timestamp(time).strftime("%Y-%m-%d %H:%M:%S"), "type": kind, "severity": severity,
@@ -264,7 +339,7 @@ class Monitor:
     def get_state(self):
         with self.lock:
             if not self.started or self.data.empty:
-                return {"ready": False, "csv": config.LIVE_CSV}
+                return {"ready": False, "csv": self.reader.file}
             minute = pd.Timestamp.now(tz=config.TIMEZONE).floor("min")
             if self._cache[0] == (self.version, minute):
                 state = dict(self._cache[1])

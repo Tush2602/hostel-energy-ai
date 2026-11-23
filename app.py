@@ -1,13 +1,18 @@
 """
-app.py - START THE LIVE SYSTEM:   python app.py      then open  http://127.0.0.1:8000
+app.py - START THE LIVE SYSTEM:
+    python app.py                    real setup: reads the Supabase table (keys in .env)
+    python app.py --source csv       demo mode: reads data/live_data.csv (use with simulate_live.py)
+Then open  http://127.0.0.1:8000
 
-It starts the monitor (watches the live CSV, trips, alerts, forecasts) in the background
+It starts the monitor (reads new readings, trips, alerts, forecasts) in the background
 and serves the dashboard. The dashboard asks /api/state every 2 seconds for fresh numbers.
 """
+import argparse
 import logging
+import math
 import threading
 import webbrowser
-import math
+
 from flask import Flask, jsonify, send_from_directory
 
 import config
@@ -15,7 +20,7 @@ from monitor import Monitor
 
 app = Flask(__name__, static_folder=None)
 logging.getLogger("werkzeug").setLevel(logging.ERROR)      # keep the console for alerts / trips only
-monitor = Monitor()
+monitor = None                                             # created in __main__ (needs the --source choice)
 
 
 @app.route("/")
@@ -45,7 +50,11 @@ def state():
 
 
 if __name__ == "__main__":
-    print(f"Watching   : {config.LIVE_CSV}")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--source", choices=["supabase", "csv"], default=config.DATA_SOURCE,
+                    help="where the live readings come from (default from config.py)")
+    monitor = Monitor(ap.parse_args().source)
+    print(f"Reading    : {monitor.reader.file}")
     print(f"AI models  : forecast {'OK' if monitor.forecaster else 'MISSING (run train.py)'}, "
           f"anomaly {'OK' if monitor.anomaly else 'MISSING (run train.py)'}")
     print(f"TRIP rules : > {config.TRIP_INSTANT_W} W instantly, or > {config.TRIP_SUSTAINED_W} W "
