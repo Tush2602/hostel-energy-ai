@@ -67,3 +67,10 @@ RATE_PER_KWH = 7.0                       # Rs per unit (flat rate)
 # ---------------------------------------------------------------- live loop / dashboard
 POLL_SECONDS = 2                         # how often the CSV is checked for new rows
 DASHBOARD_PORT = 8000
+
+# ---------------------------------------------------------------- MQTT (ESP32 relay command channel)
+MQTT_BROKER   = "broker.hivemq.com"
+MQTT_PORT     = 1883
+TOPIC_CMD     = "hostel/room101/control"   # the ESP32 subscribes here
+TOPIC_ACK     = "hostel/room101/ack"       # optional; harmless if firmware never publishes
+MQTT_ENABLED  = True

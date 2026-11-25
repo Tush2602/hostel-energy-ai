@@ -6,3 +6,4 @@ matplotlib>=3.8
 flask>=3.0
 requests>=2.31
 python-dotenv>=1.0
+paho-mqtt>=2.0

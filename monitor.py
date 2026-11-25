@@ -19,6 +19,11 @@ from collections import deque
 import numpy as np
 import pandas as pd
 import requests
+import json
+try:
+    import paho.mqtt.client as _mqtt
+except Exception:
+    _mqtt = None     # MQTT optional — the monitor must still run without it
 
 import config
 from data_cleaning import clean_and_add_energy, hourly_energy, prepare_columns
@@ -150,6 +155,57 @@ class Monitor:
         self.ml_votes = deque(maxlen=10)
         self.started = False
         self.no_data_logged = False
+        # --- MQTT link to the ESP32 relay: the brain decides, the hardware obeys ---
+        self.mqtt, self.mqtt_ok = None, False
+        if config.MQTT_ENABLED and _mqtt is not None:
+            try:
+                try:
+                    self.mqtt = _mqtt.Client(_mqtt.CallbackAPIVersion.VERSION2)     # paho-mqtt >= 2.0
+                except AttributeError:
+                    self.mqtt = _mqtt.Client()                                      # paho-mqtt 1.x
+                self.mqtt.on_connect = self._on_mqtt_connect
+                self.mqtt.on_disconnect = self._on_mqtt_disconnect
+                self.mqtt.on_message = self._on_mqtt_ack
+                self.mqtt.connect(config.MQTT_BROKER, config.MQTT_PORT, 60)
+                self.mqtt.loop_start()          # background thread — monitor & Flask unaffected
+            except Exception as exc:
+                print(f"[mqtt] not connected ({exc}) — TRIP will print only, relay NOT commanded")
+
+    def _on_mqtt_connect(self, client, userdata, flags, reason_code, properties=None):
+        self.mqtt_ok = True
+        try:
+            client.subscribe(config.TOPIC_ACK, qos=1)
+        except Exception:
+            pass
+        print("[mqtt] connected — AI TRIP will be delivered to the room relay")
+
+    def _on_mqtt_disconnect(self, client, userdata, flags=None, reason_code=None, properties=None):
+        # paho 2.x calls (client, userdata, flags, reason_code, properties); paho 1.x calls (client, userdata, rc)
+        self.mqtt_ok = False
+        print("[mqtt] disconnected — relay commands will NOT reach the hardware")
+
+    def _on_mqtt_ack(self, client, userdata, msg):
+        try:
+            ack = json.loads(msg.payload.decode())
+            print(f"[mqtt] ACK from room {ack.get('room', '?')}: {ack.get('ack')}  "
+                  f"state={ack.get('state')}  trips={ack.get('trips')}")
+        except Exception:
+            print(f"[mqtt] ack: {msg.payload!r}")
+
+    def _command_relay(self, command, note="", power=None):
+        """Best-effort MQTT command to the ESP32. Never raises — the monitor keeps running."""
+        if not self.mqtt or not self.mqtt_ok:
+            print("[mqtt] not connected — relay NOT commanded (the node keeps its hardware backstop)")
+            return False
+        try:
+            payload = json.dumps({"command": command, "reason": str(note), "power": power})
+            info = self.mqtt.publish(config.TOPIC_CMD, payload, qos=1)
+            info.wait_for_publish(timeout=3)
+            print(f"[mqtt] published {command} to {config.TOPIC_CMD}")
+            return True
+        except Exception as exc:
+            print(f"[mqtt] publish failed: {exc}")
+            return False
 
     @staticmethod
     def _load_csv(path, cols):
@@ -256,6 +312,7 @@ class Monitor:
         line = "=" * 78
         print(f"\n{RED}{BOLD}{line}\n  >>> TRIP SIGNAL SENT TO RELAY <<<   {now:%Y-%m-%d %H:%M:%S}\n  {reason}\n{line}{END}\n")
         self._log(now, "TRIP", "CRITICAL", f"TRIP signal sent. {reason}")
+        self._command_relay("TRIP_RELAY", reason, float(power))   # AI closes the relay loop
 
     def _condition(self, kind, is_on, severity, message, now):
         """Log an alert once when it STARTS and once when it ENDS (no spam every 20 s).
