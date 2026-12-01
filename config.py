@@ -46,8 +46,8 @@ EXAM_PERIODS = [("2026-05-18", "2026-05-31"),     # end-sem (even semester)
                 ("2026-11-16", "2026-11-29")]     # end-sem (odd semester)  <- update for your college
 
 # ---------------------------------------------------------------- safety rules (TRIP)
-TRIP_INSTANT_W = 1500                    # any single reading above this -> TRIP immediately
-TRIP_SUSTAINED_W = 1000                  # above this ...
+TRIP_INSTANT_W = 300                    # any single reading above this -> TRIP immediately
+TRIP_SUSTAINED_W = 300                 # above this ...
 TRIP_SUSTAINED_SECONDS = 30              # ... continuously for this long -> TRIP
 TRIP_HOLD_SECONDS = 120                  # after a trip, do not send another trip for this long
 
