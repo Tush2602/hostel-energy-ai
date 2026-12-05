@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Student Energy · Demo</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1424;color:#edf5ff;font:15px system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:22px 16px 60px}
+h1{font-size:1.8rem;margin:7px 0}h2{font-size:1.15rem;margin:0 0 14px}
+.muted{color:#acbed2}
+.badge{font-size:.75rem;letter-spacing:.09em;color:#87e8c7;font-weight:700}
+.card{background:#152238;border:1px solid #30425a;border-radius:16px;padding:18px;margin:14px 0}
+.warn{background:#3d2c14;border-color:#967029;color:#ffe1a4;line-height:1.5}
+label{display:block;margin-bottom:7px}
+select,button{width:100%;padding:13px;font:inherit;border-radius:10px}
+select{background:#101e30;color:white;border:1px solid #53657a}
+button{background:#75e1be;color:#09231c;border:0;font-weight:700;cursor:pointer;margin-top:12px}
+button:disabled{opacity:.42;cursor:not-allowed}
+.cancel{background:#3d5369;color:white}
+.row{display:flex;justify-content:space-between;gap:15px;padding:9px 0;border-bottom:1px solid #2e4057}
+.row:last-child{border:0}
+.row small{display:block;color:#acbed2;font-size:.75rem}
+.value{font-weight:700;text-align:right;white-space:nowrap}
+.status{color:#82e6c3;font-weight:700}
+.notice{min-height:1.3em;color:#ffde9a}
+small{line-height:1.5;display:block}
+.progress{height:9px;background:#2b405a;border-radius:8px;overflow:hidden;margin:12px 0 4px}
+.progress i{display:block;background:#70dfbd;height:100%;width:0}
+.progress i.near{background:#f5b54a}.progress i.over{background:#f26d6d}
+.bartext{font-size:.8rem;color:#acbed2;margin-bottom:8px}
+.alert{margin-top:10px;padding:10px 12px;border-radius:10px;background:#3d2c14;color:#ffe1a4;font-size:.85rem;line-height:1.45}
+.alert.bad{background:#3d1717;color:#ffc2c2}
+.alert.info{background:#1d2d44;color:#c9d7e8}
+.total .value{font-size:1.2rem}.total.over .value{color:#ff8f8f}
+hr{border:0;border-top:1px solid #53657a;margin:10px 0}
+</style>
+</head>
+<body>
+<main>
+  <span class="badge">HOSTEL ENERGY · STUDENT VIEW</span>
+  <h1>Your room, your energy.</h1>
+  <p class="muted">Track your allowance and try temporary appliance access.</p>
+
+  <div class="card warn"><strong>Demo only:</strong> Appliance permissions and hostel capacity are simulated. No ESP32 command
+    is sent and the real trip limits are never changed. This page has no login: room selection is not security.
+    Do not use on a public network.</div>
+
+  <section class="card">
+    <label for="room"><strong>Select a room</strong></label>
+    <select id="room">
+      <option value="101">Room 101 — real meter</option>
+      <option value="102">Room 102 — dummy</option>
+      <option value="103">Room 103 — dummy</option>
+      <option value="104">Room 104 — dummy</option>
+    </select>
+    <small class="muted">Dummy rooms have no real meter. Anyone with access can select any room.</small>
+  </section>
+
+  <section class="card">
+    <h2>Temporary <span id="appl-name">kettle</span> access</h2>
+    <p id="permission" class="status">Loading…</p>
+    <div class="row"><span id="limit-label">Room limit</span><span class="value" id="limit">—</span></div>
+    <div class="row"><span>Simulated capacity available</span><span class="value" id="available">—</span></div>
+    <div class="row"><span id="appl-label">Kettle reservation</span><span class="value" id="kettle">—</span></div>
+    <div class="alert bad" id="blocked" hidden></div>
+    <button id="request" disabled>Request</button>
+    <p id="notice" class="notice" role="status"></p>
+    <small class="muted" id="cap-note"></small>
+  </section>
+
+  <section class="card">
+    <h2>Energy &amp; extra bill</h2>
+    <div id="billing-message" class="muted">Loading…</div>
+    <div id="billing" hidden>
+      <div class="row"><span>Used today</span><span class="value" id="today">—</span></div>
+      <div class="row"><span>Daily reference allowance<small id="daily-how"></small></span><span class="value" id="daily">—</span></div>
+      <div class="row"><span>Daily extra cost (indicative)<small>Indicative only — not a daily charge</small></span><span class="value" id="daycost">—</span></div>
+      <div class="alert" id="today-q" hidden></div>
+      <hr>
+      <div class="progress"><i id="progress"></i></div>
+      <div class="bartext" id="bartext"></div>
+      <div class="row"><span>Used this month</span><span class="value" id="month">—</span></div>
+      <div class="row"><span>Monthly free allowance</span><span class="value" id="allowance">—</span></div>
+      <div class="row"><span>Remaining allowance</span><span class="value" id="remaining">—</span></div>
+      <div class="row"><span>Monthly excess</span><span class="value" id="excess">—</span></div>
+      <div class="row total" id="bill-row"><span>Estimated extra bill so far<small>Estimate — not an official bill</small></span><span class="value" id="bill">—</span></div>
+      <div class="alert" id="month-q" hidden></div>
+      <div class="alert info" id="setup" hidden></div>
+      <small class="muted">Exceeding the free allowance does not itself trip the relay.</small>
+    </div>
+  </section>
+</main>
+<script>
+// Display only: every number comes from the server (allocation.py / billing.py).
+const $ = (x) => document.getElementById(x);
+let sim = null, simAt = 0, busy = false, refetching = false;
+const num = (x) => typeof x === "number" && Number.isFinite(x);
+const kwh = (x) => num(x) ? x.toFixed(2) + " kWh" : "Unavailable";
+const rs = (x) => num(x) ? "₹" + x.toFixed(2) : "Unavailable";
+function alertBox(id, text, cls) { $(id).hidden = !text; $(id).className = "alert" + (cls ? " " + cls : ""); $(id).textContent = text || ""; }
+
+function display() {
+  if (!sim) return;
+  const r = sim.rooms.find((x) => x.id === $("room").value);
+  const now = sim.server_time + (Date.now() - simAt) / 1000;
+  let sec = r.active ? Math.ceil(r.expires_at - now) : 0;
+  if (r.active && sec <= 0 && !refetching) { refetching = true; getAllocation(); }   // expired: ask the server
+  const active = r.active && sec > 0;
+  sec = Math.max(0, sec);
+  const name = sim.appliance.toLowerCase();
+  $("appl-name").textContent = name;
+  $("appl-label").textContent = `${sim.appliance} reservation`;
+  $("permission").textContent = active ? `Simulated permission active · ${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, "0")}s left`
+    : "No active permission";
+  if (r.limit_is_real) {
+    $("limit-label").innerHTML = "Real trip limit (from config.py)<small></small>";
+    $("limit-label").querySelector("small").textContent =
+      `Instant above ${r.trip_instant_w} W, or above ${r.trip_sustained_w} W for ${r.trip_sustained_s} s`;
+  } else {
+    $("limit-label").innerHTML = "Simulated room limit<small></small>";
+    $("limit-label").querySelector("small").textContent = `Example: ${r.normal_limit_w} W normal, ${r.temp_limit_w} W with permission`;
+  }
+  $("limit").textContent = r.limit_w + " W";
+  $("available").textContent = sim.available_w + " W";
+  $("kettle").textContent = sim.appliance_w + " W";
+  alertBox("blocked", r.blocked_reason, "bad");
+  const b = $("request");
+  const noCap = !active && sim.available_w < sim.appliance_w;
+  b.textContent = active ? "Cancel simulated permission" : !r.can_request ? "Not available for this room"
+    : noCap ? "Not enough simulated capacity" : `Request ${name} for ${Math.round(sim.duration_seconds / 60)} minutes`;
+  b.className = active ? "cancel" : "";
+  b.disabled = busy || (!active && (!r.can_request || noCap));
+  $("cap-note").textContent = `Example hostel capacity ${sim.capacity_w} W with an assumed ${sim.base_load_w} W base load. `
+    + "The demo does not measure actual hostel load.";
+}
+
+async function getAllocation() {
+  try {
+    const r = await fetch("/api/allocation", { cache: "no-store" });
+    if (!r.ok) throw Error();
+    sim = await r.json(); simAt = Date.now(); display();
+  } catch (e) {
+    sim = null; $("permission").textContent = "Cannot connect to simulation"; $("request").disabled = true;
+  } finally { refetching = false; }
+}
+
+async function getBilling() {
+  if ($("room").value !== "101") {
+    $("billing").hidden = true; $("billing-message").textContent = "No real billing data for this dummy room."; return;
+  }
+  try {
+    const r = await fetch("/api/student", { cache: "no-store" }), s = await r.json();
+    if ($("room").value !== "101") return;
+    if (!r.ok || !s.ready || !s.billing) {
+      $("billing").hidden = true; $("billing-message").textContent = s.message || "Billing unavailable"; return;
+    }
+    const b = s.billing, t = b.today, m = b.month, st = b.settings;
+    $("billing-message").textContent = (s.online ? "Room 101 · live" : "Room 101 · NO RECENT READING")
+      + " · last reading " + (s.last_time || "unknown");
+    $("billing").hidden = false;
+    $("today").textContent = kwh(t.kwh);
+    $("daily").textContent = kwh(t.daily_allowance_kwh);
+    $("daily-how").textContent = st.configured ? `${st.allowance_kwh.toFixed(2)} kWh ÷ ${t.days_in_month} days` : "";
+    $("daycost").textContent = rs(t.indicative_cost);
+    $("month").textContent = kwh(m.kwh);
+    $("allowance").textContent = kwh(m.allowance_kwh);
+    $("remaining").textContent = kwh(m.remaining_kwh);
+    $("excess").textContent = kwh(m.excess_kwh);
+    $("bill").textContent = rs(m.bill);
+    $("bill-row").classList.toggle("over", num(m.bill) && m.bill > 0);
+    const over = num(m.excess_kwh) && m.excess_kwh > 0;
+    const pct = num(m.used_pct) ? Math.max(0, Math.min(100, m.used_pct)) : 0;
+    $("progress").style.width = pct + "%";
+    $("progress").className = over ? "over" : pct >= 80 ? "near" : "";
+    $("bartext").textContent = !num(m.used_pct) ? "" : m.allowance_kwh === 0 ? "No free allowance this month — all usage is billable"
+      : over ? `Free allowance used up · ${kwh(m.excess_kwh)} over` : `${pct.toFixed(0)}% of free allowance used · ${kwh(m.remaining_kwh)} left`;
+    alertBox("today-q", t.quality.message, t.quality.state === "no_data" ? "bad" : "");
+    alertBox("month-q", m.quality.message, m.quality.state === "no_data" ? "bad" : "");
+    alertBox("setup", st.message, "info");
+  } catch (e) {
+    $("billing").hidden = true; $("billing-message").textContent = "Cannot load billing data.";
+  }
+}
+
+$("room").addEventListener("change", () => { $("notice").textContent = ""; display(); getBilling(); });
+$("request").addEventListener("click", async () => {
+  if (!sim || busy) return;
+  const room = $("room").value, r = sim.rooms.find((x) => x.id === room);
+  const now = sim.server_time + (Date.now() - simAt) / 1000;
+  const active = r.active && r.expires_at > now;
+  busy = true; display();
+  try {
+    const res = await fetch(`/api/allocation/${room}/${active ? "cancel" : "request"}`, { method: "POST" });
+    $("notice").textContent = (await res.json()).message;
+  } catch (e) {
+    $("notice").textContent = "Request failed; check connection.";
+  } finally { busy = false; await getAllocation(); }
+});
+getAllocation(); getBilling();
+setInterval(getAllocation, 5000); setInterval(getBilling, 10000); setInterval(display, 1000);
+</script>
+</body>
+</html>

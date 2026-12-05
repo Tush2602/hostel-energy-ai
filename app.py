@@ -87,7 +87,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", choices=["supabase", "csv"], default=config.DATA_SOURCE,
                     help="where the live readings come from (default from config.py)")
-    monitor = Monitor(ap.parse_args().source)
+    ap.add_argument("--student-demo", action="store_true", help="start a separate, unauthenticated student demo server")
+    ap.add_argument("--student-host", default="127.0.0.1", help="student demo bind address (0.0.0.0 exposes it on your network)")
+    ap.add_argument("--student-port", type=int, default=5050)
+    args = ap.parse_args()
+    monitor = Monitor(args.source)
     print(f"Reading    : {monitor.reader.file}")
     print(f"AI models  : forecast {'OK' if monitor.forecaster else 'MISSING (run train.py)'}, "
           f"anomaly {'OK' if monitor.anomaly else 'MISSING (run train.py)'}")
@@ -96,6 +100,11 @@ if __name__ == "__main__":
     print(f"Billing    : {billing.web_editing()[1]}")
     stop = threading.Event()
     threading.Thread(target=monitor.run_forever, args=(stop,), daemon=True).start()
+    if args.student_demo:
+        from student_server import create_student_app
+        student_app = create_student_app(monitor)
+        print(f"Student DEMO: http://{args.student_host}:{args.student_port}/ (no login, simulation only)")
+        threading.Thread(target=lambda: student_app.run(host=args.student_host, port=args.student_port, debug=False, threaded=True, use_reloader=False), daemon=True).start()
     url = f"http://127.0.0.1:{config.DASHBOARD_PORT}"
     print(f"Dashboard  : {url}   (Ctrl+C to stop)\n")
     threading.Timer(1.5, lambda: webbrowser.open(url)).start()

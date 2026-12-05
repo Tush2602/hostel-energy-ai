@@ -13,3 +13,6 @@ data/forecasts.csv
 
 # manager billing settings (per installation)
 data/billing_settings.json
+
+# student allocation demo
+data/allocation_demo.sqlite3*
