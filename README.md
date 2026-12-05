@@ -72,6 +72,27 @@ Terminal 2: `python app.py --source csv`
 In terminal 1 type `heater` + Enter → AI says "HEATER detected – not allowed", and after 30 s above 1000 W the **TRIP** is printed and shown in red on the dashboard.
 Other commands: `kettle`, `iron`, `induction` (instant trip at 2000 W), `bulb`, `laptop`, `fault`.
 
+## Free electricity allowance and extra bill (`billing.py`)
+
+The manager sets a **monthly free allowance (kWh)** and a **rate (₹/kWh)**; the student pays only for energy above the allowance.
+The dashboard shows two cards under the live numbers:
+
+- **Today — student reference**: today's kWh, daily reference allowance (= monthly allowance ÷ days in this month),
+  daily excess and an *indicative* cost. This is **not a daily charge**.
+- **This month — estimated extra bill**: month kWh, allowance, remaining allowance, excess and the estimated extra bill,
+  computed **directly from the monthly total** (never by adding daily costs), with a progress bar. A separate, dashed
+  box shows the AI forecast for month end; it is never mixed into the measured figures.
+
+Energy is power × time (same rule as `data_cleaning.add_energy`; the meter counter is not used, so resets cannot
+double-count), split exactly at midnight / month start in `config.TIMEZONE`. If readings are missing, stale, or from a
+sensor fault, the card says how much of the period is covered; with no usable readings it shows "–", never ₹0.
+In Supabase mode the older readings of the month (before the 8-day history window) are loaded once in the background.
+
+**Changing the settings** (saved in `data/billing_settings.json`, kept across restarts):
+- On the dashboard computer: `python billing.py --allowance 30 --rate 7` (or `python billing.py --show`).
+- From the dashboard form: only if `MANAGER_PIN` (at least 6 characters) is set in `.env`. The dashboard has **no user
+  accounts**; the PIN is checked on the server. Without a PIN the form is disabled and the server refuses changes.
+
 ---
 
 ## How it works (for the presentation)

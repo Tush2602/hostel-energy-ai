@@ -95,7 +95,9 @@ function render(s) {
   $("k-today").textContent = fmt(e.today_wh);
   $("k-today-note").textContent = `₹${fmt(e.today_cost, 2)} at ₹${e.rate}/unit`;
   $("k-bill").textContent = fmt(e.month_est_cost, 0);
-  $("k-bill-note").textContent = `${fmt(e.month_est_kwh, 1)} kWh expected · so far ₹${fmt(e.month_cost, 1)}`;
+  $("k-bill-note").textContent = `${fmt(e.month_est_kwh, 1)} kWh expected · before free allowance`;
+
+  if (s.billing) renderBilling(s.billing);
 
   const ai = s.appliance;
   const aiCard = $("k-ai-card");
@@ -161,6 +163,91 @@ function render(s) {
   }
   $("footer").textContent = `Reading ${s.csv} · ${s.rows.toLocaleString()} rows · supervisory software, not a replacement for MCB / RCCB protection`;
 }
+
+// ------------------------------------------------------------------ free allowance + extra bill (all maths in billing.py)
+const kwh = (v) => (v == null ? "–" : `${fmt(v, 2)} kWh`);
+const rs = (v) => (v == null ? "–" : `₹${fmt(v, 2)}`);
+
+function note(id, text, cls) {
+  $(id).className = "bnote" + (text ? "" : " hidden") + (cls ? " " + cls : "");
+  $(id).textContent = text || "";
+}
+const qualityClass = (q) => (q.state === "no_data" ? "bad" : "");
+
+let shownSettings = null;
+function renderBilling(b) {
+  const st = b.settings, t = b.today, m = b.month;
+
+  // TODAY - reference only
+  $("b-today-date").textContent = `${t.label} · ${t.days_in_month} days in this month`;
+  $("b-today-kwh").textContent = kwh(t.kwh);
+  $("b-daily-allow").textContent = kwh(t.daily_allowance_kwh);
+  $("b-daily-how").textContent = st.configured ? `${fmt(st.allowance_kwh, 2)} kWh ÷ ${t.days_in_month} days` : "";
+  $("b-daily-excess").textContent = kwh(t.excess_kwh);
+  $("b-daily-cost").textContent = rs(t.indicative_cost);
+  note("b-today-q", t.quality.message, qualityClass(t.quality));
+
+  // THIS MONTH - estimated bill
+  $("b-month-label").textContent = m.label;
+  $("b-rate").textContent = st.rate_per_kwh == null ? "–" : `₹${fmt(st.rate_per_kwh, 2)}/kWh`;
+  $("b-month-kwh").textContent = kwh(m.kwh);
+  $("b-allow").textContent = kwh(m.allowance_kwh);
+  $("b-remaining").textContent = kwh(m.remaining_kwh);
+  $("b-excess").textContent = kwh(m.excess_kwh);
+  $("b-bill").textContent = rs(m.bill);
+  $("b-bill").parentElement.classList.toggle("over", (m.bill || 0) > 0);
+
+  const bar = $("b-bar");
+  const over = m.excess_kwh != null && m.excess_kwh > 0;
+  bar.style.width = `${m.used_pct == null ? 0 : m.used_pct}%`;
+  bar.className = over ? "over" : (m.used_pct != null && m.used_pct >= 80 ? "near" : "");
+  let barText = "–";
+  if (m.used_pct != null) {
+    if (m.allowance_kwh === 0) barText = `No free allowance this month — all ${kwh(m.kwh)} is billable`;
+    else if (over) barText = `Free allowance used up · ${kwh(m.excess_kwh)} over the ${kwh(m.allowance_kwh)} allowance`;
+    else barText = `${kwh(m.kwh)} of ${kwh(m.allowance_kwh)} used (${fmt(m.used_pct)}%) · ${kwh(m.remaining_kwh)} free left`;
+  } else if (!st.configured) barText = "Allowance not set";
+  else barText = "Usage cannot be calculated";
+  $("b-bar-text").textContent = barText;
+
+  const f = b.forecast;
+  $("b-forecast").classList.toggle("hidden", !f);
+  if (f) $("b-forecast").textContent = `AI forecast (not measured): about ${kwh(f.kwh)} by month end → `
+    + `about ${rs(f.extra_bill)} extra if usage follows the forecast. Not part of the estimate above.`;
+  note("b-month-q", m.quality.message, qualityClass(m.quality));
+  note("b-setup", st.message, "info");
+
+  // manager settings
+  $("b-updated").textContent = st.updated_at ? `· last changed ${st.updated_at}` : "· not set yet";
+  $("b-edit-note").textContent = st.edit_note;
+  ["f-allow", "f-rate", "f-pin", "f-save"].forEach((id) => { $(id).disabled = !st.editable; });
+  const key = `${st.allowance_kwh}|${st.rate_per_kwh}|${st.updated_at}`;
+  const typing = $("b-form").contains(document.activeElement);
+  if (key !== shownSettings && !typing) {          // never overwrite what the manager is typing
+    $("f-allow").value = st.allowance_kwh == null ? "" : st.allowance_kwh;
+    $("f-rate").value = st.rate_per_kwh == null ? "" : st.rate_per_kwh;
+    shownSettings = key;
+  }
+}
+
+$("b-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const msg = $("f-msg");
+  msg.className = "fmsg"; msg.textContent = "Saving…";
+  try {
+    const res = await fetch("/api/billing/settings", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allowance_kwh: $("f-allow").value, rate_per_kwh: $("f-rate").value, pin: $("f-pin").value }),
+    });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || `HTTP ${res.status}`);
+    msg.className = "fmsg ok"; msg.textContent = "Saved.";
+    $("f-pin").value = ""; shownSettings = null; document.activeElement.blur();
+    refresh();
+  } catch (err) {
+    msg.className = "fmsg err"; msg.textContent = `Not saved: ${err.message}`;
+  }
+});
 
 async function refresh() {
   try {

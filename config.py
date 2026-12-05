@@ -64,6 +64,14 @@ BANNED_APPLIANCES = ["iron", "induction", "heater/rod"]   # not allowed in rooms
 # ---------------------------------------------------------------- bill
 RATE_PER_KWH = 7.0                       # Rs per unit (flat rate)
 
+# ---------------------------------------------------------------- free allowance + extra bill (billing.py)
+# The manager's saved values (dashboard form or `python billing.py --allowance 30 --rate 7`) are kept in
+# BILLING_SETTINGS_FILE and win over these defaults. Until the manager saves, no extra bill is estimated.
+FREE_ALLOWANCE_KWH = None                # monthly free kWh per room; None = "not set by the manager yet"
+BILLING_SETTINGS_FILE = "data/billing_settings.json"
+BILL_MIN_COVERAGE = 0.99                 # readings must cover >= 99 % of the period, else "partial data" warning
+MANAGER_PIN = os.getenv("MANAGER_PIN", "")   # from .env; empty = settings cannot be changed from the dashboard
+
 # ---------------------------------------------------------------- live loop / dashboard
 POLL_SECONDS = 2                         # how often the CSV is checked for new rows
 DASHBOARD_PORT = 8000
@@ -73,4 +81,4 @@ MQTT_BROKER   = "broker.hivemq.com"
 MQTT_PORT     = 1883
 TOPIC_CMD     = "hostel/room101/control"   # the ESP32 subscribes here
 TOPIC_ACK     = "hostel/room101/ack"       # optional; harmless if firmware never publishes
-MQTT_ENABLED  = True
+MQTT_ENABLED  = False

@@ -39,8 +39,64 @@
       <div class="card kpi"><div class="label">Current</div><div class="value"><span id="k-amp">–</span><small>A</small></div><div class="note">True RMS</div></div>
       <div class="card kpi"><div class="label">Power factor</div><div class="value"><span id="k-pf">–</span></div><div class="note" id="k-pf-note"></div></div>
       <div class="card kpi"><div class="label">Today's energy</div><div class="value"><span id="k-today">–</span><small>Wh</small></div><div class="note" id="k-today-note"></div></div>
-      <div class="card kpi"><div class="label">Month bill (estimate)</div><div class="value"><small>₹</small><span id="k-bill">–</span></div><div class="note" id="k-bill-note"></div></div>
+      <div class="card kpi"><div class="label">Month energy cost (forecast)</div><div class="value"><small>₹</small><span id="k-bill">–</span></div><div class="note" id="k-bill-note"></div></div>
       <div class="card kpi ai" id="k-ai-card"><div class="label">AI: appliance check</div><div class="value small" id="k-ai">–</div><div class="note" id="k-ai-note"></div></div>
+    </section>
+
+    <!-- free electricity allowance + extra bill (numbers come from billing.py) -->
+    <section class="row bill-row" id="bill">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>Today — student reference</h2>
+            <p class="muted" id="b-today-date">–</p>
+          </div>
+          <span class="chip warn">Indicative only — not a daily charge</span>
+        </div>
+        <div class="brows">
+          <div class="brow"><span>Energy used today</span><b id="b-today-kwh">–</b></div>
+          <div class="brow"><span>Daily reference allowance<small id="b-daily-how"></small></span><b id="b-daily-allow">–</b></div>
+          <div class="brow"><span>Daily excess</span><b id="b-daily-excess">–</b></div>
+          <div class="brow total"><span>Indicative extra cost today<small>Indicative only — not a daily charge</small></span><b id="b-daily-cost">–</b></div>
+        </div>
+        <div class="bnote hidden" id="b-today-q"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>This month — estimated extra bill</h2>
+            <p class="muted"><span id="b-month-label">–</span> · estimate from meter readings, not an official bill</p>
+          </div>
+          <span class="chip">Rate <b id="b-rate">–</b></span>
+        </div>
+        <div class="allow">
+          <div class="allow-bar"><span id="b-bar"></span></div>
+          <div class="allow-text" id="b-bar-text">–</div>
+        </div>
+        <div class="brows">
+          <div class="brow"><span>Energy used this month</span><b id="b-month-kwh">–</b></div>
+          <div class="brow"><span>Monthly free allowance</span><b id="b-allow">–</b></div>
+          <div class="brow"><span>Remaining free allowance</span><b id="b-remaining">–</b></div>
+          <div class="brow"><span>Monthly excess</span><b id="b-excess">–</b></div>
+          <div class="brow total"><span>Estimated extra bill<small>Estimate — not an official bill</small></span><b id="b-bill">–</b></div>
+        </div>
+        <div class="bforecast hidden" id="b-forecast"></div>
+        <div class="bnote hidden" id="b-month-q"></div>
+        <div class="bnote hidden" id="b-setup"></div>
+
+        <details class="manager" id="b-manager">
+          <summary>Manager settings <span class="muted" id="b-updated"></span></summary>
+          <p class="muted" id="b-edit-note"></p>
+          <form id="b-form" autocomplete="off">
+            <label>Monthly free allowance (kWh)<input id="f-allow" type="number" min="0" step="0.1" required></label>
+            <label>Rate (₹ per kWh)<input id="f-rate" type="number" min="0" step="0.01" required></label>
+            <label>Manager PIN<input id="f-pin" type="password" required></label>
+            <button type="submit" id="f-save">Save</button>
+          </form>
+          <p class="fmsg" id="f-msg"></p>
+        </details>
+      </div>
     </section>
 
     <!-- main charts -->

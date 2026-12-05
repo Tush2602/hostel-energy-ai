@@ -10,3 +10,6 @@ __pycache__/
 data/live_data.csv
 data/events.csv
 data/forecasts.csv
+
+# manager billing settings (per installation)
+data/billing_settings.json

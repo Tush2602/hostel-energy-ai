@@ -25,6 +25,7 @@ try:
 except Exception:
     _mqtt = None     # MQTT optional — the monitor must still run without it
 
+import billing
 import config
 from data_cleaning import clean_and_add_energy, hourly_energy, prepare_columns
 from models import NORMAL, AnomalyModel, ForecastModel, anomaly_features, full_hourly_series
@@ -155,6 +156,7 @@ class Monitor:
         self.ml_votes = deque(maxlen=10)
         self.started = False
         self.no_data_logged = False
+        self.month_history = billing.MonthHistory(self.reader)   # older readings of this month (billing only)
         # --- MQTT link to the ESP32 relay: the brain decides, the hardware obeys ---
         self.mqtt, self.mqtt_ok = None, False
         if config.MQTT_ENABLED and _mqtt is not None:
@@ -468,6 +470,20 @@ class Monitor:
         days_in_month = month_start.days_in_month
         fc_total = sum(f for f in forecast if f is not None) if forecast[0] is not None else today_wh
         remaining_today = sum(f for f, ok in zip(forecast, done) if f is not None and not ok) if forecast[0] is not None else 0
+
+        # free allowance + extra bill (billing.py). Uses the clock in config.TIMEZONE for today / this month,
+        # plus older readings of this month that are not in memory (HISTORY_DAYS only covers 8 days).
+        wall = pd.Timestamp.now(tz=config.TIMEZONE)
+        bill_month_start, _ = billing.month_bounds(wall)
+        older, history_note = self.month_history.get(bill_month_start, d["time"].iloc[0])
+        frame = billing.month_frame(d, older, bill_month_start)
+        forecast_rest_kwh = None
+        if forecast[0] is not None and wall.normalize() == today:   # forecast exists for the current day
+            forecast_rest_kwh = (remaining_today + (days_in_month - now.day) * fc_total) / 1000
+        bill = billing.billing_state(frame, billing.load_settings(), wall, history_note, forecast_rest_kwh)
+        if bill["month"]["kwh"] is not None and wall.normalize().replace(day=1) == month_start:
+            month_wh = bill["month"]["kwh"] * 1000        # whole month, not only the rows held in memory
+
         month_est_wh = month_wh + remaining_today + (days_in_month - now.day) * fc_total
         rate = config.RATE_PER_KWH
 
@@ -492,6 +508,7 @@ class Monitor:
                        "month_kwh": month_wh / 1000, "month_cost": month_wh / 1000 * rate,
                        "month_est_kwh": month_est_wh / 1000, "month_est_cost": month_est_wh / 1000 * rate,
                        "rate": rate},
+            "billing": bill,
             "limits": {"instant": config.TRIP_INSTANT_W, "sustained": config.TRIP_SUSTAINED_W,
                        "sustained_s": config.TRIP_SUSTAINED_SECONDS},
             "models": self._model_summary(),

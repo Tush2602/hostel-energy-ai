@@ -8,13 +8,16 @@ It starts the monitor (reads new readings, trips, alerts, forecasts) in the back
 and serves the dashboard. The dashboard asks /api/state every 2 seconds for fresh numbers.
 """
 import argparse
+import hmac
 import logging
 import math
 import threading
+import time
 import webbrowser
 
-from flask import Flask, jsonify, send_from_directory
+from flask import Flask, jsonify, request, send_from_directory
 
+import billing
 import config
 from monitor import Monitor
 
@@ -49,6 +52,37 @@ def state():
     return jsonify(no_nan(monitor.get_state()))
 
 
+@app.route("/api/billing/settings", methods=["POST"])
+def billing_settings():
+    """Manager changes the free allowance / rate. The dashboard has no user accounts, so this needs the
+    MANAGER_PIN from .env (checked here on the server - hiding the form would not protect anything).
+    JSON only: a browser cannot send a cross-site JSON request to this server without a CORS preflight,
+    which Flask does not approve, so other web pages cannot change the settings."""
+    enabled, note = billing.web_editing()
+    if not enabled:
+        return jsonify({"ok": False, "error": note}), 403
+    origin = request.headers.get("Origin")
+    if origin and origin.rstrip("/") != request.host_url.rstrip("/"):
+        return jsonify({"ok": False, "error": "Request from another site refused"}), 403
+    body = request.get_json(silent=True) if request.is_json else None
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "Send JSON"}), 400
+    pin = str(body.get("pin", ""))
+    if not hmac.compare_digest(pin.encode(), config.MANAGER_PIN.encode()):
+        time.sleep(1)                                   # slows down guessing
+        return jsonify({"ok": False, "error": "Wrong manager PIN"}), 403
+    try:
+        saved = billing.save_settings(body.get("allowance_kwh"), body.get("rate_per_kwh"))
+    except billing.SettingsError as err:
+        return jsonify({"ok": False, "error": str(err)}), 400
+    if monitor is not None:
+        with monitor.lock:
+            monitor._cache = (None, None)                # show the new values on the next refresh
+    print(f"[billing] settings changed from the dashboard: allowance {saved['allowance_kwh']:g} kWh/month, "
+          f"rate Rs {saved['rate_per_kwh']:g}/kWh")
+    return jsonify({"ok": True, "settings": saved})
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", choices=["supabase", "csv"], default=config.DATA_SOURCE,
@@ -59,6 +93,7 @@ if __name__ == "__main__":
           f"anomaly {'OK' if monitor.anomaly else 'MISSING (run train.py)'}")
     print(f"TRIP rules : > {config.TRIP_INSTANT_W} W instantly, or > {config.TRIP_SUSTAINED_W} W "
           f"for {config.TRIP_SUSTAINED_SECONDS} s")
+    print(f"Billing    : {billing.web_editing()[1]}")
     stop = threading.Event()
     threading.Thread(target=monitor.run_forever, args=(stop,), daemon=True).start()
     url = f"http://127.0.0.1:{config.DASHBOARD_PORT}"
